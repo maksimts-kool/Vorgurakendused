@@ -1,0 +1,80 @@
+services:
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${STACK_VERSION}
+    container_name: vr10-elasticsearch
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD}
+      xpack.security.enabled: "true"
+      xpack.security.enrollment.enabled: "true"
+      path.repo: /usr/share/elasticsearch/backups
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+    ports:
+      - "${ES_PORT}:9200"
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+      - ./backups:/usr/share/elasticsearch/backups
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -s -u elastic:${ELASTIC_PASSWORD} http://localhost:9200/_cat/health?h=status | grep -E 'green|yellow' >/dev/null"
+        ]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  kibana_token_setup:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${STACK_VERSION}
+    container_name: vr10-kibana-token-setup
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD}
+    entrypoint:
+      - /bin/bash
+      - /usr/local/bin/create-kibana-token.sh
+    volumes:
+      - ./tokens:/run/tokens
+      - ./scripts/create-kibana-token.sh:/usr/local/bin/create-kibana-token.sh:ro
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:${STACK_VERSION}
+    container_name: vr10-kibana
+    restart: unless-stopped
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      kibana_token_setup:
+        condition: service_completed_successfully
+    environment:
+      SERVER_NAME: vr10-kibana
+      XPACK_SECURITY_ENCRYPTIONKEY: ${KIBANA_SECURITY_ENCRYPTION_KEY}
+      XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY: ${KIBANA_ENCRYPTEDSAVEDOBJECTS_ENCRYPTION_KEY}
+      XPACK_REPORTING_ENCRYPTIONKEY: ${KIBANA_REPORTING_ENCRYPTION_KEY}
+    command:
+      - /bin/sh
+      - /usr/local/bin/start-kibana-with-token.sh
+    ports:
+      - "${KIBANA_PORT:-5601}:5601"
+    volumes:
+      - kibanadata:/usr/share/kibana/data
+      - ./tokens:/run/tokens:ro
+      - ./scripts/start-kibana-with-token.sh:/usr/local/bin/start-kibana-with-token.sh:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -sI http://localhost:5601/login | grep -E 'HTTP/1.1 200 OK|HTTP/1.1 302 Found' >/dev/null"
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 40
+      start_period: 40s
+
+volumes:
+  esdata:
+  kibanadata:
